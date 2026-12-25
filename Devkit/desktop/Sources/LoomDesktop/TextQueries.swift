@@ -106,11 +106,15 @@ struct TextQueries {
         for (name, query) in queries {
             let known = LoomStandardLibrary.environmentQueries[name]
             LoomStandardLibrary.environmentQueries[name] = { args, environment in
-                if let type = (environment as? Environment)?.type { return query(TextQueries(type), args) }
+                func remembered(_ type: Typesetter) -> Value {
+                    guard let texts = type.loomMeasuredTexts else { return query(TextQueries(type), args) }
+                    return texts.detail(name, args) { query(TextQueries(type), args) }
+                }
+                if let type = (environment as? Environment)?.type { return remembered(type) }
                 if let answer = known?(args, environment), answer != .null { return answer }
                 func answer(_ type: Typesetter) -> Value {
                     let measures = ["text.measure", "text.size", "text.drawingSize"].contains(name)
-                    return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? query(TextQueries(type), args)
+                    return (measures ? LoomTextMeasure.hostMeasurement(name, args, layout: type) : nil) ?? remembered(type)
                 }
                 if loom_ink_begin() {
                     defer { loom_ink_end() }

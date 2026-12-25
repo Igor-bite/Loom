@@ -24,6 +24,7 @@ public final class LoomMeasuredTexts {
 
     private(set) var recent: [Question: Value] = [:]
     private(set) var earlier: [Question: Value] = [:]
+    private(set) var details = TextDetails()
     private var revision = 0
 
     public init() {}
@@ -33,6 +34,7 @@ public final class LoomMeasuredTexts {
             self.revision = revision
             recent = [:]
             earlier = [:]
+            details = TextDetails()
         }
         return self
     }
@@ -62,6 +64,14 @@ public final class LoomMeasuredTexts {
             recent = [:]
         }
         recent[question] = answer
+        return answer
+    }
+
+    public func detail(_ name: String, _ args: [Value], _ measure: () -> Value) -> Value {
+        guard let question = TextDetails.Question(name, args) else { return measure() }
+        if let known = details.answer(to: question) { return known }
+        let asked = revision, answer = measure()
+        if answer != .null, asked == revision { details.keep(answer, for: question) }
         return answer
     }
 }

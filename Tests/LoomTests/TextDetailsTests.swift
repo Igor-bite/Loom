@@ -1,8 +1,76 @@
-#if canImport(AppKit) && canImport(CoreText)
 import XCTest
 @testable import LoomCore
 
 final class TextDetailsTests: XCTestCase {
+    func testTheMemoryIsBoundedAndUsedAnswersStay() throws {
+        for (count, most) in [(1, TextDetails.capacity), (100, TextDetails.recordLimit / 100 + 1)] {
+            var details = TextDetails()
+            let used = try XCTUnwrap(TextDetails.Question(.font, font: .double(.nan)))
+            details.keep(1, for: used)
+            for index in 0..<(most * 5) {
+                details.keep(.list(Array(repeating: 1, count: count)), for: try XCTUnwrap(TextDetails.Question(.lines, .int(index), font: 13)))
+                XCTAssertEqual(details.answer(to: used), 1)
+                XCTAssertLessThanOrEqual(details.records, TextDetails.recordLimit)
+                XCTAssertLessThanOrEqual(max(details.recent.count, details.earlier.count), most)
+            }
+            XCTAssertNil(details.answer(to: try XCTUnwrap(TextDetails.Question(.lines, 0, font: 13))))
+        }
+    }
+
+    func testTheLettersOfAHundredNamesAreKept() throws {
+        var details = TextDetails()
+        let questions = try (0..<100).map { try XCTUnwrap(TextDetails.Question(.clusters, .int($0), font: 13)) }
+        for question in questions { details.keep(.list(Array(repeating: 1, count: 40)), for: question) }
+        for question in questions { XCTAssertNotNil(details.answer(to: question)) }
+    }
+
+    func testLongTextsAndLongAnswersAreNotKept() throws {
+        let span: Value = ["text": "a"]
+        XCTAssertNotNil(TextDetails.Question(.clusters, .string(String(repeating: "a", count: TextDetails.byteLimit)), font: 13))
+        XCTAssertNil(TextDetails.Question(.clusters, .string(String(repeating: "a", count: TextDetails.byteLimit + 1)), font: 13))
+        XCTAssertNotNil(TextDetails.Question(.clusters, .list(Array(repeating: span, count: TextDetails.spanLimit)), font: 13))
+        XCTAssertNil(TextDetails.Question(.clusters, .list(Array(repeating: span, count: TextDetails.spanLimit + 1)), font: 13))
+        var details = TextDetails()
+        for count in [TextDetails.answerLimit, TextDetails.answerLimit + 1] {
+            let question = try XCTUnwrap(TextDetails.Question(.clusters, .int(count), font: 13))
+            details.keep(.list(Array(repeating: 1, count: count)), for: question)
+            XCTAssertEqual(details.answer(to: question) == nil, count > TextDetails.answerLimit)
+        }
+    }
+
+    func testAQuestionNamesEverythingThatChangesItsAnswer() throws {
+        let asked: [(String, [Value])] = [
+            ("text.clusters", ["a", 13]), ("text.lines", ["a", 13]), ("text.frames", ["a", 13]), ("text.ink", ["a", 13]), ("text.containerSize", ["a", 13]), ("text.font", [13]),
+            ("text.clusters", ["b", 13]), ("text.clusters", ["a", 14]), ("text.clusters", ["a", 13, 40]), ("text.clusters", ["a", 13, 40, 1]), ("text.clusters", ["a", ["size": 13]]),
+            ("text.clusters", [[["text": "a"]], 13]), ("text.ink", ["a", 13, 2]), ("text.font", [["size": 13, "weight": "bold"]]),
+            ("text.clusters", ["caf\u{e9}", 13]), ("text.clusters", ["cafe\u{301}", 13]),
+        ]
+        let questions = try asked.map { try XCTUnwrap(TextDetails.Question($0.0, $0.1), $0.0) }
+        XCTAssertEqual(Set(questions).count, asked.count)
+        XCTAssertEqual(TextDetails.Question("text.clusters", ["a", 13]), TextDetails.Question("text.clusters", ["a", 13, .null, .null]))
+        for (name, args) in [("text.clusters", []), ("text.words", ["a", 13]), ("clusters", ["a", 13]), ("text.clusters", [[["image": "star"]], 13]), ("text.clusters", [[["text": "a"], ["emoji": "1"]], 13])] as [(String, [Value])] {
+            XCTAssertNil(TextDetails.Question(name, args), name)
+        }
+    }
+
+    func testADetailIsAskedOnceUntilTheFontsChange() {
+        let texts = LoomMeasuredTexts()
+        var asked = 0
+        func answer(_ revision: Int, _ value: Value = "letters") -> Value {
+            texts.current(revision).detail("text.clusters", ["a", 13]) {
+                asked += 1
+                return value
+            }
+        }
+        XCTAssertEqual([answer(1, .null), answer(1), answer(1, "other")], [.null, "letters", "letters"])
+        XCTAssertEqual(asked, 2)
+        XCTAssertEqual(answer(2, "other"), "other")
+        XCTAssertEqual(asked, 3)
+    }
+}
+
+#if canImport(AppKit) && canImport(CoreText)
+final class MacTextDetailsTests: XCTestCase {
     private final class Fonts: LoomTextFontProvider {
         var family = "Georgia"
 
@@ -82,42 +150,6 @@ final class TextDetailsTests: XCTestCase {
             let first = LoomTextMeasure.clusterValues(source, font: font, maxWidth: nil, lineLimit: nil, fonts: provider)
             provider.family = "Menlo"
             XCTAssertNotEqual(LoomTextMeasure.clusterValues(source, font: font, maxWidth: nil, lineLimit: nil, fonts: provider), first)
-        }
-    }
-
-    func testTheMemoryIsBoundedAndUsedAnswersStay() throws {
-        for (count, most) in [(1, TextDetails.capacity), (100, TextDetails.recordLimit / 100 + 1)] {
-            var details = TextDetails()
-            let used = try XCTUnwrap(TextDetails.Question(.font, font: .double(.nan)))
-            details.keep(1, for: used)
-            for index in 0..<(most * 5) {
-                details.keep(.list(Array(repeating: 1, count: count)), for: try XCTUnwrap(TextDetails.Question(.lines, .int(index), font: 13)))
-                XCTAssertEqual(details.answer(to: used), 1)
-                XCTAssertLessThanOrEqual(details.records, TextDetails.recordLimit)
-                XCTAssertLessThanOrEqual(max(details.recent.count, details.earlier.count), most)
-            }
-            XCTAssertNil(details.answer(to: try XCTUnwrap(TextDetails.Question(.lines, 0, font: 13))))
-        }
-    }
-
-    func testTheLettersOfAHundredNamesAreKept() throws {
-        var details = TextDetails()
-        let questions = try (0..<100).map { try XCTUnwrap(TextDetails.Question(.clusters, .int($0), font: 13)) }
-        for question in questions { details.keep(.list(Array(repeating: 1, count: 40)), for: question) }
-        for question in questions { XCTAssertNotNil(details.answer(to: question)) }
-    }
-
-    func testLongTextsAndLongAnswersAreNotKept() throws {
-        let span: Value = ["text": "a"]
-        XCTAssertNotNil(TextDetails.Question(.clusters, .string(String(repeating: "a", count: TextDetails.byteLimit)), font: 13))
-        XCTAssertNil(TextDetails.Question(.clusters, .string(String(repeating: "a", count: TextDetails.byteLimit + 1)), font: 13))
-        XCTAssertNotNil(TextDetails.Question(.clusters, .list(Array(repeating: span, count: TextDetails.spanLimit)), font: 13))
-        XCTAssertNil(TextDetails.Question(.clusters, .list(Array(repeating: span, count: TextDetails.spanLimit + 1)), font: 13))
-        var details = TextDetails()
-        for count in [TextDetails.answerLimit, TextDetails.answerLimit + 1] {
-            let question = try XCTUnwrap(TextDetails.Question(.clusters, .int(count), font: 13))
-            details.keep(.list(Array(repeating: 1, count: count)), for: question)
-            XCTAssertEqual(details.answer(to: question) == nil, count > TextDetails.answerLimit)
         }
     }
 }
